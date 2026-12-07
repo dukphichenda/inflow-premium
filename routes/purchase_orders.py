@@ -542,7 +542,7 @@ def api_purchase_data(id):
             'status_badge': badge,
             'payment_status': order['payment_status'] or 'UNPAID',
             'vendor_id': order['vendor_id'],
-            'vendor_name': order['vendor_name'] or 'None',
+            'vendor_name': order['vendor_name'] or '',
             'contact': order['contact'] or '',
             'phone': order['phone'] or '',
             'vendor_address': order['vendor_address'] or '',
@@ -727,12 +727,7 @@ def create_purchase():
         data = request.get_json(silent=True) or request.form
 
         raw_vid = data.get('vendor_id')
-        if not raw_vid or str(raw_vid).strip() in ('', '0'):
-            if is_ajax:
-                return jsonify({'success': False, 'message': 'Please select a vendor before saving.'}), 400
-            flash('Please select a vendor before saving.', 'error')
-            return redirect(url_for('purchase_orders.create_purchase'))
-        vendor_id = int(raw_vid)
+        vendor_id = int(raw_vid) if (raw_vid and str(raw_vid).strip() not in ('', '0', 'None', 'null')) else None
         location_id = int(data.get('location_id') or 1)
         raw_order_date = data.get('order_date')
         order_date = datetime.now().date()
@@ -844,12 +839,13 @@ def create_purchase():
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, %s);
                 """, (po_id, line[0], line[1], line[2], line[3], line[4], line[5], line[6], line[7], line[8]))
 
-            # Update vendor open balance
-            cur.execute("""
-                UPDATE vendors 
-                SET balance = balance + %s, updated_at = CURRENT_TIMESTAMP 
-                WHERE id = %s;
-            """, (balance_due, vendor_id))
+            # Update vendor open balance (only if a vendor is selected)
+            if vendor_id:
+                cur.execute("""
+                    UPDATE vendors 
+                    SET balance = balance + %s, updated_at = CURRENT_TIMESTAMP 
+                    WHERE id = %s;
+                """, (balance_due, vendor_id))
 
         if is_ajax:
             return jsonify({
@@ -1098,8 +1094,12 @@ def update_purchase(id):
             return redirect(url_for('purchase_orders.detail_purchase', id=id))
 
         # PO is ISSUED or DRAFT: full edit of vendor, location, items, shipping, discount
-        vendor_id = int(data.get('vendor_id', order['vendor_id']))
-        location_id = int(data.get('location_id', order['location_id']))
+        if 'vendor_id' in data:
+            raw_vid_upd = data.get('vendor_id')
+            vendor_id = int(raw_vid_upd) if (raw_vid_upd and str(raw_vid_upd).strip() not in ('', '0', 'None', 'null')) else None
+        else:
+            vendor_id = order['vendor_id']
+        location_id = int(data.get('location_id') or order['location_id'] or 1)
         raw_order_date = data.get('order_date')
         order_date = order['order_date']
         if raw_order_date:
@@ -1175,11 +1175,14 @@ def update_purchase(id):
             old_balance_due = float(order['balance_due'] or 0)
             old_vendor_id = order['vendor_id']
             if old_vendor_id == vendor_id:
-                diff = new_balance_due - old_balance_due
-                cur.execute("UPDATE vendors SET balance = balance + %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s", (diff, vendor_id))
+                if vendor_id:
+                    diff = new_balance_due - old_balance_due
+                    cur.execute("UPDATE vendors SET balance = balance + %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s", (diff, vendor_id))
             else:
-                cur.execute("UPDATE vendors SET balance = GREATEST(0, balance - %s), updated_at = CURRENT_TIMESTAMP WHERE id = %s", (old_balance_due, old_vendor_id))
-                cur.execute("UPDATE vendors SET balance = balance + %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s", (new_balance_due, vendor_id))
+                if old_vendor_id:
+                    cur.execute("UPDATE vendors SET balance = GREATEST(0, balance - %s), updated_at = CURRENT_TIMESTAMP WHERE id = %s", (old_balance_due, old_vendor_id))
+                if vendor_id:
+                    cur.execute("UPDATE vendors SET balance = balance + %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s", (new_balance_due, vendor_id))
 
             # Update PO
             cur.execute("""

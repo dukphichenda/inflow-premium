@@ -1706,7 +1706,7 @@ input:checked + .po-toggle-slider:before {
         <span class="po-workspace-count">({{ sidebar_orders|length }})</span>
     </div>
     <div class="po-topbar-right">
-        <a href="{{ url_for('purchase_orders.list_purchases', view='table') }}" class="po-switch-view-link" title="Switch to Table View">
+        <a href="{{ url_for('purchase_orders.list_purchases', view='table') }}" onclick="return handlePoTableViewClick(event)" class="po-switch-view-link" title="Switch to Table View">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
             <span>Table View</span>
         </a>
@@ -3053,6 +3053,34 @@ input:checked + .po-toggle-slider:before {
     </div>
 </div>
 
+<!-- Purchase Order Unsaved Changes Prompt Modal -->
+<div id="poSavePromptModal" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); z-index: 100060; align-items: center; justify-content: center; backdrop-filter: blur(2px);">
+    <div style="background: #FFFFFF; border-radius: 10px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28); max-width: 430px; width: 92%; overflow: hidden; border: 1px solid #E2E8F0;">
+        <div style="padding: 12px 18px; background: #F8FAFC; border-bottom: 1px solid #E2E8F0; display: flex; align-items: center; justify-content: space-between;">
+            <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px; color: #0F172A;">
+                <span style="width: 18px; height: 18px; border-radius: 50%; background: #D97706; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800;">!</span>
+                <span>Unsaved Purchase Order</span>
+            </div>
+            <button type="button" onclick="handlePoPromptAction('cancel')" style="background: none; border: none; font-size: 15px; color: #64748B; cursor: pointer; padding: 2px 6px;">✕</button>
+        </div>
+        <div style="padding: 18px 20px; display: flex; align-items: flex-start; gap: 14px;">
+            <div style="font-size: 26px; line-height: 1; flex-shrink: 0;">❓</div>
+            <div style="font-size: 13px; color: #1E293B; line-height: 1.5;">
+                <div style="font-weight: 700; margin-bottom: 5px;">Save changes to this Purchase Order before closing?</div>
+                <div style="color: #64748B; font-size: 12px;">If you choose <b>Don't Save</b>, your unsaved products and changes will be discarded.</div>
+                <div id="poSavePromptNoVendorHint" style="display: none; margin-top: 8px; padding: 7px 10px; background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 6px; font-size: 11.5px; color: #92400E;">
+                    No vendor is selected yet — clicking <b>Save</b> will save this PO with your added products so you can pick a vendor later.
+                </div>
+            </div>
+        </div>
+        <div style="padding: 12px 18px; background: #F8FAFC; border-top: 1px solid #E2E8F0; display: flex; justify-content: flex-end; gap: 8px;">
+            <button type="button" onclick="handlePoPromptAction('save')" style="padding: 7px 16px; border-radius: 6px; border: 1px solid #7A5531; background: #7A5531; color: #FFFFFF; font-weight: 600; font-size: 12.5px; cursor: pointer;">Save</button>
+            <button type="button" onclick="handlePoPromptAction('dont_save')" style="padding: 7px 14px; border-radius: 6px; border: 1px solid #FECACA; background: #FEF2F2; color: #B91C1C; font-weight: 600; font-size: 12.5px; cursor: pointer;">Don't Save</button>
+            <button type="button" onclick="handlePoPromptAction('cancel')" style="padding: 7px 14px; border-radius: 6px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #334155; font-weight: 600; font-size: 12.5px; cursor: pointer;">Cancel</button>
+        </div>
+    </div>
+</div>
+
 <!-- ========================================================================= -->
 <!-- STYLESHEET: Modern inFlow Cloud Purchase Orders Interface                -->
 <!-- ========================================================================= -->
@@ -3093,6 +3121,109 @@ function markPoDirty() {
 function clearPoDirty() {
     isPoDirty = false;
 }
+
+let _poAllowUnload = false;
+let _poPromptCallbacks = { onSave: null, onDiscard: null, onCancel: null };
+
+function hasPoUnsavedWork() {
+    if (_poAllowUnload) return false;
+    if (isPoDirty) return true;
+    const poIdVal = String(document.getElementById('poIdHidden')?.value || '0').trim();
+    if (poIdVal === '' || poIdVal === '0') {
+        const lineCount = document.querySelectorAll('#poLineItemsBody tr .line-product-id').length;
+        if (lineCount > 0) return true;
+    }
+    return false;
+}
+
+function openPoSavePromptModal(onSave, onDiscard, onCancel) {
+    _poPromptCallbacks = { onSave, onDiscard, onCancel };
+    const vendorVal = String(document.getElementById('poVendorIdHidden')?.value || '').trim();
+    const noVendorHint = document.getElementById('poSavePromptNoVendorHint');
+    if (noVendorHint) {
+        noVendorHint.style.display = (!vendorVal || vendorVal === '0') ? 'block' : 'none';
+    }
+    const modal = document.getElementById('poSavePromptModal');
+    if (modal) modal.style.display = 'flex';
+}
+
+function closePoSavePromptModal() {
+    const modal = document.getElementById('poSavePromptModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function handlePoPromptAction(action) {
+    const cbs = { ..._poPromptCallbacks };
+    closePoSavePromptModal();
+    if (action === 'save' && typeof cbs.onSave === 'function') {
+        cbs.onSave();
+    } else if (action === 'dont_save' && typeof cbs.onDiscard === 'function') {
+        cbs.onDiscard();
+    } else if (action === 'cancel' && typeof cbs.onCancel === 'function') {
+        cbs.onCancel();
+    }
+}
+
+function confirmPoLeaveIfDirty(proceedFn) {
+    if (!hasPoUnsavedWork()) {
+        if (typeof proceedFn === 'function') proceedFn();
+        return;
+    }
+    openPoSavePromptModal(
+        async function() {
+            const res = await autoSavePoOrder(false);
+            if (res && res.success) {
+                if (typeof proceedFn === 'function') proceedFn();
+            }
+        },
+        function() {
+            clearPoDirty();
+            _poAllowUnload = true;
+            if (typeof proceedFn === 'function') proceedFn();
+        },
+        function() { /* cancel: stay on current PO */ }
+    );
+}
+
+// Hook for inFlow MDI tab close (×) button
+window.handleTabCloseAttempt = function(targetUrl, tabId) {
+    if (!hasPoUnsavedWork()) return true;
+    if (targetUrl && targetUrl !== '__CLOSE__') return true;
+    const closeThisTab = function() {
+        clearPoDirty();
+        _poAllowUnload = true;
+        if (window.top && window.top.inflowMdi) {
+            if (tabId && typeof window.top.inflowMdi.closeTab === 'function') {
+                window.top.inflowMdi.closeTab(tabId);
+            } else if (typeof window.top.inflowMdi.closeActiveTab === 'function') {
+                window.top.inflowMdi.closeActiveTab();
+            }
+        } else {
+            window.location.href = '/purchases?view=table';
+        }
+    };
+    openPoSavePromptModal(
+        async function() {
+            const res = await autoSavePoOrder(false);
+            if (res && res.success) {
+                closeThisTab();
+            }
+        },
+        function() {
+            closeThisTab();
+        },
+        function() { /* cancel: keep tab open */ }
+    );
+    return false;
+};
+
+// Browser tab close / refresh protection when PO has unsaved products or changes
+window.addEventListener('beforeunload', function(e) {
+    if (hasPoUnsavedWork()) {
+        e.preventDefault();
+        e.returnValue = '';
+    }
+});
 
 // Master Sidebar Search & Filter
 function togglePoMasterSearch() {
@@ -3284,8 +3415,16 @@ let currentActiveOrder = null;
 let currentActiveLines = [];
 
 // Select Purchase Order from Left Master Sidebar
-function selectPurchaseOrder(id) {
+function selectPurchaseOrder(id, skipDirtyCheck = false) {
     if (!id) return;
+    if (!skipDirtyCheck && String(id) !== String(currentActivePoId) && hasPoUnsavedWork()) {
+        confirmPoLeaveIfDirty(function() {
+            _poAllowUnload = false;
+            selectPurchaseOrder(id, true);
+        });
+        return;
+    }
+    _poAllowUnload = false;
     currentActivePoId = id;
     
     // 1. Highlight card
@@ -3625,13 +3764,30 @@ function renderPoLinesTable(lines) {
 }
 
 function startNewPurchaseOrder() {
-    window.location.href = '/purchases/new';
+    confirmPoLeaveIfDirty(function() {
+        _poAllowUnload = true;
+        window.location.href = '/purchases/new';
+    });
+}
+
+function handlePoTableViewClick(e) {
+    if (hasPoUnsavedWork()) {
+        if (e) e.preventDefault();
+        confirmPoLeaveIfDirty(function() {
+            _poAllowUnload = true;
+            window.location.href = '/purchases?view=table';
+        });
+        return false;
+    }
+    return true;
 }
 
 function handleClosePo(e) {
     if (e) e.preventDefault();
-    if (isPoDirty && !confirm('You have unsaved changes. Discard and close?')) return;
-    window.location.href = '/purchases?view=table';
+    confirmPoLeaveIfDirty(function() {
+        _poAllowUnload = true;
+        window.location.href = '/purchases?view=table';
+    });
 }
 
 // Date Displays update
@@ -4154,6 +4310,15 @@ function handlePoFormSubmit(e) {
         }
     });
     document.getElementById('poLinesJsonHidden').value = JSON.stringify(lines);
+    if (e) {
+        if (lines.length === 0) {
+            e.preventDefault();
+            alert('Please add at least one product line item before saving.');
+            return false;
+        }
+        _poAllowUnload = true;
+        isPoDirty = false;
+    }
 }
 
 // Print Actions
@@ -4214,12 +4379,6 @@ async function autoSavePoOrder(silent = false) {
 
     // Serialize lines to poLinesJsonHidden
     handlePoFormSubmit();
-
-    const vendorId = document.getElementById('poVendorIdHidden')?.value;
-    if (!vendorId || vendorId === '0' || String(vendorId).trim() === '') {
-        alert('Please select a vendor before proceeding.');
-        return { success: false, message: 'Vendor missing' };
-    }
 
     let lines = [];
     try {
