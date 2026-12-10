@@ -641,10 +641,17 @@
                 const iframe = document.createElement('iframe');
                 iframe.className = 'inflow-tab-iframe';
                 iframe.name = `frame-${tab.id}`;
-                iframe.src = appendEmbedParam(tab.url);
+                const targetSrc = appendEmbedParam(tab.url);
+                if (tab.id === this.activeTabId) {
+                    iframe.src = targetSrc;
+                } else {
+                    // Defer background tab iframes on reload until user switches to them
+                    iframe.dataset.lazySrc = targetSrc;
+                }
                 iframe.setAttribute('frameborder', '0');
 
                 iframe.onload = () => {
+                    if (iframe.dataset.lazySrc) return;
                     try {
                         const frameDoc = iframe.contentDocument || iframe.contentWindow.document;
                         if (frameDoc) {
@@ -969,6 +976,7 @@
                 if (vp) {
                     const ifr = vp.querySelector('iframe');
                     if (ifr) {
+                        delete ifr.dataset.lazySrc;
                         const targetSrc = appendEmbedParam(cleanUrl);
                         if (ifr.contentWindow) {
                             try {
@@ -1084,8 +1092,15 @@
                     activeVp.style.display = 'block';
 
                     const ifr = activeVp.querySelector('iframe');
-                    if (ifr && ifr.contentWindow) {
-                        try { ifr.contentWindow.focus(); } catch (e) { }
+                    if (ifr) {
+                        if (ifr.dataset.lazySrc) {
+                            const lazySrc = ifr.dataset.lazySrc;
+                            delete ifr.dataset.lazySrc;
+                            ifr.src = lazySrc;
+                        }
+                        if (ifr.contentWindow) {
+                            try { ifr.contentWindow.focus(); } catch (e) { }
+                        }
                     }
                 }
 
